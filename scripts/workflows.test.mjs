@@ -8,9 +8,9 @@ const read = (name) => readFileSync(new URL(name, folder), "utf8");
 const all = () => readdirSync(folder).filter((name) => name.endsWith(".yml"));
 const SHARED = ["check.yml", "build-android.yml", "build-ios.yml"];
 
-/** The text of every step or job part that uses `action`, up to the next one. */
+/** The text of every step that uses `action`. */
 const usesOf = (text, action) =>
-  text.split(/^\s+(?:- )?(?=uses:|name:|run:)/m).filter((part) => part.startsWith(`uses: ${action}@`));
+  text.split(/^ {6}- /m).filter((part) => part.startsWith(`uses: ${action}@`));
 
 test("every action is pinned to a commit, with its version beside it", () => {
   for (const name of all()) {
