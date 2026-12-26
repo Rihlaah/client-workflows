@@ -1,0 +1,34 @@
+# The checks of this repository itself.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test the scripts and workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        with:
+          persist-credentials: false
+      - name: Test
+        run: node --test scripts/*.test.mjs
+      - name: Read every workflow as YAML
+        run: |
+          for file in .github/workflows/*.yml; do
+            python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$file"
+          done
+      - name: Lint the workflows, when actionlint is there
+        run: |
+          if command -v actionlint > /dev/null; then
+            actionlint
+          else
+            echo "actionlint is not installed: skipped"
+          fi
