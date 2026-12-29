@@ -28,6 +28,9 @@ on:
         description: File of the app that names the packages version
         type: string
         default: packages.develop.json
+      release-label:
+        description: Version of the build, such as 1.2.0-dev.4, 1.2.0-rc.1 or 1.2.0; the one of pubspec.yaml when empty
+        type: string
       app-env:
         description: APP_ENV of the build; the flavor when empty
         type: string
@@ -75,6 +78,7 @@ jobs:
       APP_FLAVOR: ${{ inputs.flavor }}
       APPLICATION_ID: ${{ inputs.application-id }}
       FILE_PREFIX: ${{ inputs.file-prefix }}
+      RELEASE_LABEL: ${{ inputs.release-label }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
@@ -104,7 +108,7 @@ jobs:
       - name: Check the inputs
         env:
           PIN_FILE: ${{ inputs.pin-file }}
-        run: node "$SCRIPTS/check-inputs.mjs" APP_FLAVOR APPLICATION_ID FILE_PREFIX PIN_FILE
+        run: node "$SCRIPTS/check-inputs.mjs" APP_FLAVOR APPLICATION_ID FILE_PREFIX PIN_FILE RELEASE_LABEL
       # Before anything slow: a missing secret should not cost a build.
       - name: Check the secrets
         env:
@@ -171,8 +175,13 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
+          version=()
+          if [ -n "$RELEASE_LABEL" ]; then
+            version=(--build-name="${RELEASE_LABEL%%-*}" --dart-define=RELEASE_LABEL="$RELEASE_LABEL")
+          fi
           flutter build apk --no-pub --debug --flavor "$APP_FLAVOR" \
             --build-number="$(git rev-list --count HEAD)" \
+            ${version[@]+"${version[@]}"} \
             --dart-define=APP_ENV="$APP_ENV" \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" \

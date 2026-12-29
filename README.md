@@ -64,6 +64,7 @@ environment named in `environment` wins over one with the same name in the repos
 | `file-prefix` (start of the artifact and file names) | | required | required | |
 | `environment` (holds the signing secrets) | | required | required | |
 | `pin-file` | yes | yes | yes | `packages.develop.json` |
+| `release-label` (version of the build: `1.2.0-dev.4`, `1.2.0-rc.1` or `1.2.0`) | | yes | yes | the version in `pubspec.yaml` |
 | `app-env` (`APP_ENV` of the build) | | yes | yes | the flavor |
 | `runner` (`runs-on` as JSON) | yes | yes | yes | `"ubuntu-latest"`, iOS `"macos-latest"` |
 | `java-version` | | yes | | `17` |
@@ -71,7 +72,8 @@ environment named in `environment` wins over one with the same name in the repos
 | `ios-compile-check`, `ios-runner` | yes | | | `false`, `"macos-latest"` |
 
 Both builds give `artifact-name` (`<file-prefix>-android` or `-ios`) and `file-name` (the APK or IPA inside it, named
-`<file-prefix>-<version>-b<commit count>-<commit>`). The iOS artifact also holds the dSYMs, the export options and a
+`<file-prefix>-<version>-b<commit count>-<commit>`). With a `release-label` the file carries that label, the installed app
+gets its `X.Y.Z` and the app is built with `--dart-define=RELEASE_LABEL`. The iOS artifact also holds the dSYMs, the export options and a
 `build-info.json`. Artifacts are kept for 3 days.
 
 ## A complete caller: `nl.example.app`

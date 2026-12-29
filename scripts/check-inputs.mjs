@@ -8,6 +8,8 @@ const SHAPES = {
   APPLICATION_ID: APP_ID,
   IOS_BUNDLE_ID: APP_ID,
   FILE_PREFIX: /^[a-z0-9][a-z0-9-]*$/,
+  // Optional. The app shows no other shape, and the archive refuses another file name.
+  RELEASE_LABEL: /^$|^\d+\.\d+\.\d+(-(dev|rc)\.[1-9]\d*)?$/,
   PIN_FILE: /^(?!\/)(?!.*\.\.)[\w./-]+\.json$/,
 };
 

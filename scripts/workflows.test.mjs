@@ -72,3 +72,12 @@ test("no expression is pasted into a shell script", () => {
     for (const [, , script] of scripts) assert.doesNotMatch(script, /\$\{\{/, name);
   }
 });
+
+test("both builds check the release label and give the app its X.Y.Z and the full label", () => {
+  for (const name of ["build-android.yml", "build-ios.yml"]) {
+    const text = read(name);
+    assert.match(text, /RELEASE_LABEL: \$\{\{ inputs\.release-label \}\}/, name);
+    assert.match(text, /check-inputs\.mjs" .*\bRELEASE_LABEL$/m, name);
+    assert.ok(text.includes('--build-name="${RELEASE_LABEL%%-*}" --dart-define=RELEASE_LABEL="$RELEASE_LABEL"'), name);
+  }
+});
