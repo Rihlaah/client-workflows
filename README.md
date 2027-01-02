@@ -11,13 +11,14 @@ private packages, no setting of one app. Everything about an app comes in as an 
 | Workflow | What it does | Runner |
 |---|---|---|
 | `check.yml` | format check, `flutter analyze`, `flutter test`, `node --test` for the app's scripts; optionally an unsigned iPhone compile | Ubuntu (compile: macOS) |
-| `build-android.yml` | debug APK of one flavor, signed with a fixed debug key | Ubuntu |
+| `build-android.yml` | APK of one flavor: debug, signed with a fixed debug key, or [release](#release-build) | Ubuntu |
 | `build-ios.yml` | signed ad hoc IPA of one flavor, with its dSYMs | macOS |
 
 **Publishing is not in here.** The app repository downloads the artifact and uploads it from its own workflow file: the
 archive refuses uploads from a shared workflow.
 
-Store builds (release signing) are not covered.
+Nothing is uploaded to a store: there is no app bundle and no App Store export. An Android
+[release build](#release-build) is an APK to install directly, and the iPhone build is ad hoc.
 
 ## What the app repository needs
 
@@ -42,7 +43,11 @@ environment named in `environment` wins over one with the same name in the repos
 | `SUPABASE_URL` | yes | yes | backend of the build |
 | `SUPABASE_ANON_KEY` | yes | yes | its anonymous key |
 | `GOOGLE_SERVICES_JSON` | yes | | `google-services.json` of the application id |
-| `ANDROID_DEBUG_KEYSTORE_BASE64` | yes | | the fixed debug key |
+| `ANDROID_DEBUG_KEYSTORE_BASE64` | debug | | the fixed debug key |
+| `ANDROID_KEYSTORE_BASE64` | release | | keystore with the release key of the app |
+| `ANDROID_KEYSTORE_PASSWORD` | release | | its password |
+| `ANDROID_KEY_ALIAS` | release | | alias of the release key in it |
+| `ANDROID_KEY_PASSWORD` | release | | password of that key |
 | `GOOGLE_SERVICE_INFO_PLIST` | | yes | `GoogleService-Info.plist` of the bundle id |
 | `IOS_P12_BASE64` | | yes | Apple Distribution certificate |
 | `IOS_P12_PASSWORD` | | yes | its password |
@@ -50,6 +55,8 @@ environment named in `environment` wins over one with the same name in the repos
 | `IOS_PROVISIONING_PROFILE_BASE64` | | yes | ad hoc profile |
 | `IOS_PROVISIONING_PROFILE_NAME` | | yes | its name |
 | `IOS_TEAM_ID` | | yes | Apple team |
+| `POSTHOG_API_KEY` | optional | optional | analytics key, given to the app as a `--dart-define` when set |
+| `SENTRY_DSN` | optional | optional | crash report address, given to the app the same way |
 
 `check.yml` takes no secrets.
 
@@ -68,6 +75,8 @@ environment named in `environment` wins over one with the same name in the repos
 | `app-env` (`APP_ENV` of the build) | | yes | yes | the flavor |
 | `runner` (`runs-on` as JSON) | yes | yes | yes | `"ubuntu-latest"`, iOS `"macos-latest"` |
 | `java-version` | | yes | | `17` |
+| `build-mode` (`debug` or `release`) | | yes | | `debug` |
+| `dart-defines` (see [Extra dart-defines](#extra-dart-defines)) | | yes | yes | none |
 | `script-test-folder` | yes | | | `scripts/ci` |
 | `ios-compile-check`, `ios-runner` | yes | | | `false`, `"macos-latest"` |
 
@@ -75,6 +84,69 @@ Both builds give `artifact-name` (`<file-prefix>-android` or `-ios`) and `file-n
 `<file-prefix>-<version>-b<commit count>-<commit>`). With a `release-label` the file carries that label, the installed app
 gets its `X.Y.Z` and the app is built with `--dart-define=RELEASE_LABEL`. The iOS artifact also holds the dSYMs, the export options and a
 `build-info.json`. Artifacts are kept for 3 days.
+
+`build-android.yml` also gives `symbols-file-name`: the zip with the debug symbols in the artifact of a release build,
+empty for a debug build.
+
+## Extra dart-defines
+
+`dart-defines` gives a build more `--dart-define` values, as `NAME=value` separated by spaces or new lines:
+
+```yaml
+with:
+  dart-defines: |
+    ROOM_SCAN_ENABLED=true
+    MAP_STYLE=light
+```
+
+- **Never a secret**: an input is visible in the log.
+- A name holds capitals, digits and `_`, and starts with a capital. A value holds only letters, digits and `._:/@+-`.
+- The names the workflow sets itself are refused: `APP_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `BUILD_SHA`,
+  `RELEASE_LABEL`, `IOS_PUSH`, `POSTHOG_API_KEY` and `SENTRY_DSN`.
+
+## Release build
+
+`build-mode: release` makes an obfuscated release APK, signed with the release key of the app:
+
+```yaml
+with:
+  build-mode: release
+  # flavor, application-id, file-prefix, flutter-version and environment as for a debug build
+secrets:
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+  GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+  ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+  ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+  ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+  ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+```
+
+Make the key once and keep the keystore and its passwords somewhere safe: Android refuses an update that is signed
+with another key. `ANDROID_KEYSTORE_BASE64` is `base64 -w0 <keystore>`.
+
+**What the app must do.** Before the build the workflow writes `android/app/release.keystore` and
+`android/key.properties`:
+
+```properties
+# android/key.properties; storeFile is relative to android/app
+storePassword=...
+keyPassword=...
+keyAlias=...
+storeFile=release.keystore
+```
+
+The `release` signing config of `android/app/build.gradle.kts` reads `rootProject.file("key.properties")`. Keep
+`key.properties`, `*.keystore` and `*.jks` out of git. Both files are removed when the APK has been checked, also
+when the build fails.
+
+**What is checked.** Before the build: the four secrets are set, the keystore opens with its password and holds the
+alias. After it: the APK has the application id, is not debuggable and is signed with the certificate of that alias.
+A wrong `ANDROID_KEY_PASSWORD` shows only when Gradle signs.
+
+**Debug symbols.** The artifact holds `<file name without .apk>-symbols.zip`. Only the symbols of that exact build
+turn its obfuscated Dart stack traces into names (`flutter symbolize`), and the artifact is gone after 3 days: publish
+or store the zip with the APK. The mapping file of R8, for Java and Kotlin code, is not in it.
 
 ## A complete caller: `nl.example.app`
 
@@ -237,4 +309,4 @@ move it in a pull request.
 node --test scripts/*.test.mjs
 ```
 
-Node's own test runner; no dependencies. Pin every action to a commit SHA with its version in a comment.
+Node's own test runner; no dependencies. The tests run `bash`, `keytool`, `zip` and `unzip`. Pin every action to a commit SHA with its version in a comment.
