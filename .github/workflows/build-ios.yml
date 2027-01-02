@@ -35,6 +35,9 @@ on:
       app-env:
         description: APP_ENV of the build; the flavor when empty
         type: string
+      dart-defines:
+        description: Extra --dart-define values that are not secret, as NAME=value separated by spaces or new lines
+        type: string
       runner:
         description: runs-on as JSON, GitHub-hosted only
         type: string
@@ -57,6 +60,10 @@ on:
       IOS_PROVISIONING_PROFILE_NAME:
         required: false
       IOS_TEAM_ID:
+        required: false
+      POSTHOG_API_KEY:
+        required: false
+      SENTRY_DSN:
         required: false
     outputs:
       artifact-name:
@@ -86,6 +93,7 @@ jobs:
       IOS_BUNDLE_ID: ${{ inputs.bundle-id }}
       FILE_PREFIX: ${{ inputs.file-prefix }}
       RELEASE_LABEL: ${{ inputs.release-label }}
+      DART_DEFINES: ${{ inputs.dart-defines }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
@@ -115,7 +123,9 @@ jobs:
       - name: Check the inputs
         env:
           PIN_FILE: ${{ inputs.pin-file }}
-        run: node "$SCRIPTS/check-inputs.mjs" APP_FLAVOR IOS_BUNDLE_ID FILE_PREFIX PIN_FILE RELEASE_LABEL
+        run: |
+          node "$SCRIPTS/check-inputs.mjs" APP_FLAVOR IOS_BUNDLE_ID FILE_PREFIX PIN_FILE RELEASE_LABEL
+          node "$SCRIPTS/dart-defines.mjs" > /dev/null
       # Before anything slow: a missing secret should not cost a build.
       - name: Check the secrets
         env:
@@ -223,11 +233,22 @@ jobs:
           APP_ENV: ${{ inputs.app-env || inputs.flavor }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: |
           version=()
           if [ -n "$RELEASE_LABEL" ]; then
             version=(--build-name="${RELEASE_LABEL%%-*}" --dart-define=RELEASE_LABEL="$RELEASE_LABEL")
           fi
+          # Assigned on a line of its own, so that a refused input stops the step.
+          defines="$(node "$SCRIPTS/dart-defines.mjs")"
+          extra=()
+          while IFS= read -r define; do
+            if [ -n "$define" ]; then extra+=("$define"); fi
+          done <<< "$defines"
+          for name in POSTHOG_API_KEY SENTRY_DSN; do
+            if [ -n "${!name}" ]; then extra+=(--dart-define="$name=${!name}"); fi
+          done
           flutter build ipa --no-pub --release --flavor "$APP_FLAVOR" \
             --export-options-plist=ios/ExportOptions.plist \
             --build-number="$(git rev-list --count HEAD)" \
@@ -236,7 +257,8 @@ jobs:
             --dart-define=IOS_PUSH=true \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" \
-            --dart-define=BUILD_SHA="$(git rev-parse --short=7 HEAD)"
+            --dart-define=BUILD_SHA="$(git rev-parse --short=7 HEAD)" \
+            ${extra[@]+"${extra[@]}"}
       - name: Name the files
         id: files
         run: |

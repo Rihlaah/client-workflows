@@ -10,6 +10,7 @@ const SHAPES = {
   FILE_PREFIX: /^[a-z0-9][a-z0-9-]*$/,
   // Optional. The app shows no other shape, and the archive refuses another file name.
   RELEASE_LABEL: /^$|^\d+\.\d+\.\d+(-(dev|rc)\.[1-9]\d*)?$/,
+  BUILD_MODE: /^(debug|release)$/,
   PIN_FILE: /^(?!\/)(?!.*\.\.)[\w./-]+\.json$/,
 };
 
