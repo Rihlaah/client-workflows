@@ -43,6 +43,9 @@ on:
         description: debug (signed with the fixed debug key) or release (signed with the release key of the app)
         type: string
         default: debug
+      dart-defines:
+        description: Extra --dart-define values that are not secret, as NAME=value separated by spaces or new lines
+        type: string
       runner:
         description: runs-on as JSON, GitHub-hosted only
         type: string
@@ -63,6 +66,10 @@ on:
       ANDROID_KEY_ALIAS:
         required: false
       ANDROID_KEY_PASSWORD:
+        required: false
+      POSTHOG_API_KEY:
+        required: false
+      SENTRY_DSN:
         required: false
     outputs:
       artifact-name:
@@ -97,6 +104,7 @@ jobs:
       FILE_PREFIX: ${{ inputs.file-prefix }}
       RELEASE_LABEL: ${{ inputs.release-label }}
       BUILD_MODE: ${{ inputs.build-mode }}
+      DART_DEFINES: ${{ inputs.dart-defines }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
@@ -126,7 +134,9 @@ jobs:
       - name: Check the inputs
         env:
           PIN_FILE: ${{ inputs.pin-file }}
-        run: node "$SCRIPTS/check-inputs.mjs" APP_FLAVOR APPLICATION_ID FILE_PREFIX PIN_FILE BUILD_MODE RELEASE_LABEL
+        run: |
+          node "$SCRIPTS/check-inputs.mjs" APP_FLAVOR APPLICATION_ID FILE_PREFIX PIN_FILE BUILD_MODE RELEASE_LABEL
+          node "$SCRIPTS/dart-defines.mjs" > /dev/null
       # Before anything slow: a missing secret should not cost a build.
       - name: Check the secrets
         env:
@@ -213,6 +223,8 @@ jobs:
           APP_ENV: ${{ inputs.app-env || inputs.flavor }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: |
           version=()
           if [ -n "$RELEASE_LABEL" ]; then
@@ -222,13 +234,23 @@ jobs:
           if [ "$BUILD_MODE" = release ]; then
             mode=(--release --obfuscate --split-debug-info=build/debug-info)
           fi
+          # Assigned on a line of its own, so that a refused input stops the step.
+          defines="$(node "$SCRIPTS/dart-defines.mjs")"
+          extra=()
+          while IFS= read -r define; do
+            if [ -n "$define" ]; then extra+=("$define"); fi
+          done <<< "$defines"
+          for name in POSTHOG_API_KEY SENTRY_DSN; do
+            if [ -n "${!name}" ]; then extra+=(--dart-define="$name=${!name}"); fi
+          done
           flutter build apk --no-pub "${mode[@]}" --flavor "$APP_FLAVOR" \
             --build-number="$(git rev-list --count HEAD)" \
             ${version[@]+"${version[@]}"} \
             --dart-define=APP_ENV="$APP_ENV" \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" \
-            --dart-define=BUILD_SHA="$(git rev-parse --short=7 HEAD)"
+            --dart-define=BUILD_SHA="$(git rev-parse --short=7 HEAD)" \
+            ${extra[@]+"${extra[@]}"}
       - name: Check the application id and the debug key of the APK
         if: inputs.build-mode == 'debug'
         run: |
