@@ -291,9 +291,11 @@ jobs:
             symbols="${file%.apk}-symbols.zip"
             (cd build/debug-info && zip -qr "$GITHUB_WORKSPACE/build/archive-files/$symbols" .)
           fi
-          echo "file-name=$file" >> "$GITHUB_OUTPUT"
-          echo "symbols-file-name=$symbols" >> "$GITHUB_OUTPUT"
-          echo "artifact-name=$FILE_PREFIX-android" >> "$GITHUB_OUTPUT"
+          {
+            echo "file-name=$file"
+            echo "symbols-file-name=$symbols"
+            echo "artifact-name=$FILE_PREFIX-android"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.files.outputs.artifact-name }}
