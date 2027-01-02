@@ -156,13 +156,15 @@ const EXTRA_ARGUMENTS = [
   "--dart-define=SENTRY_DSN=https://k@s/1",
 ];
 
-test("the dart-defines input and the app keys are added to the APK command", () => {
+test("the dart-defines input and the app keys are added to the build command", () => {
   assert.deepEqual(flutterArguments("build-android.yml", EXTRA), [...ANDROID_DEBUG, ...EXTRA_ARGUMENTS]);
+  assert.deepEqual(flutterArguments("build-ios.yml", EXTRA), [...IOS, ...EXTRA_ARGUMENTS]);
 });
 
 test("an app key that the caller does not have is left out", () => {
-  const arguments_ = flutterArguments("build-android.yml", { SENTRY_DSN: "s" });
-  assert.deepEqual(arguments_, [...ANDROID_DEBUG, "--dart-define=SENTRY_DSN=s"]);
+  const only = { SENTRY_DSN: "s" };
+  assert.deepEqual(flutterArguments("build-android.yml", only), [...ANDROID_DEBUG, "--dart-define=SENTRY_DSN=s"]);
+  assert.deepEqual(flutterArguments("build-ios.yml", only), [...IOS, "--dart-define=SENTRY_DSN=s"]);
 });
 
 /** Runs "Check the inputs" of a workflow with good inputs and `changes`. */
@@ -179,11 +181,13 @@ const checkTheInputs = (name, changes) =>
     ...changes,
   });
 
-test("a dart-defines input that is not allowed stops the Android job at the check of the inputs", () => {
-  assert.equal(checkTheInputs("build-android.yml", { DART_DEFINES: "A=1 B=2" }).status, 0);
-  for (const DART_DEFINES of ["APP_ENV=prod", "A=$(id)", "--obfuscate"]) {
-    const result = checkTheInputs("build-android.yml", { DART_DEFINES });
-    assert.equal(result.status, 1, DART_DEFINES);
-    assert.match(result.stderr, /^::error::dart-defines: /);
+test("a dart-defines input that is not allowed stops a build at the check of the inputs", () => {
+  for (const name of ["build-android.yml", "build-ios.yml"]) {
+    assert.equal(checkTheInputs(name, { DART_DEFINES: "A=1 B=2" }).status, 0);
+    for (const DART_DEFINES of ["APP_ENV=prod", "A=$(id)", "--obfuscate"]) {
+      const result = checkTheInputs(name, { DART_DEFINES });
+      assert.equal(result.status, 1, DART_DEFINES);
+      assert.match(result.stderr, /^::error::dart-defines: /);
+    }
   }
 });

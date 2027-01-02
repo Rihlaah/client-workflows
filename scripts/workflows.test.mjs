@@ -124,12 +124,18 @@ test("the release secrets are optional and reach a step through its environment 
   assert.match(text, /symbols-file-name:\n {8}description: .*\n {8}value: \$\{\{ jobs\.build\.outputs\.symbols-file-name \}\}/);
 });
 
-test("the Android build takes the extra dart-defines and the optional app keys", () => {
-  const text = read("build-android.yml");
-  assert.match(text, /^ {6}dart-defines:\n {8}description: .*\n {8}type: string\n/m);
-  assert.match(text, /DART_DEFINES: \$\{\{ inputs\.dart-defines \}\}/);
-  for (const name of ["POSTHOG_API_KEY", "SENTRY_DSN"]) {
-    assert.match(text, new RegExp(`^ {6}${name}:\\n {8}required: false$`, "m"), name);
-    assert.ok(text.includes(`${name}: \${{ secrets.${name} }}`), name);
+test("both builds take the extra dart-defines and the optional app keys", () => {
+  for (const workflow of ["build-android.yml", "build-ios.yml"]) {
+    const text = read(workflow);
+    assert.match(text, /^ {6}dart-defines:\n {8}description: .*\n {8}type: string\n/m, workflow);
+    assert.match(text, /DART_DEFINES: \$\{\{ inputs\.dart-defines \}\}/, workflow);
+    for (const name of ["POSTHOG_API_KEY", "SENTRY_DSN"]) {
+      assert.match(text, new RegExp(`^ {6}${name}:\\n {8}required: false$`, "m"), `${workflow} ${name}`);
+      assert.ok(text.includes(`${name}: \${{ secrets.${name} }}`), `${workflow} ${name}`);
+    }
   }
+});
+
+test("the iPhone export stays ad hoc", () => {
+  assert.match(read("build-ios.yml"), /<key>method<\/key>\n +<string>ad-hoc<\/string>/);
 });
