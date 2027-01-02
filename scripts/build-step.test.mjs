@@ -1,7 +1,7 @@
-// Runs the build step of each workflow with a fake flutter and git, and reads the command it makes.
+// Runs steps of the workflows as GitHub runs them, with a fake flutter and git.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const workflow = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
 
-/** The shell script of the step that runs `flutter build`. */
-function buildScript(name) {
-  const step = workflow(name).split(/^ {6}- /m).find((part) => /^ +flutter build /m.test(part));
+/** The shell script of the first step of a workflow that holds `marker`. */
+function stepScript(name, marker) {
+  const step = workflow(name).split(/^ {6}- /m).find((part) => marker.test(part));
   const [, block] = /^ {8}run: \|\n((?:(?: {10}.*)?\n)+)/m.exec(`${step}\n`);
   return block.replace(/^ {10}/gm, "");
 }
@@ -25,28 +25,31 @@ const fake = (command, script) => {
 fake("git", '[ "$1" = rev-list ] && echo 57 || echo abc1234');
 fake("flutter", 'printf "%s\\n" "$@" > "$ARGUMENTS_FILE"');
 
-/** The arguments `flutter` gets from the build step of a workflow, run as GitHub runs it. */
+const runStep = (name, marker, env, cwd = bin) =>
+  spawnSync("bash", ["-e", "-c", stepScript(name, marker)], {
+    cwd,
+    env: { PATH: `${bin}:${process.env.PATH}`, SCRIPTS: fileURLToPath(new URL(".", import.meta.url)), ...env },
+    encoding: "utf8",
+  });
+
+/** The arguments `flutter` gets from the build step of a workflow. */
 function flutterArguments(name, env) {
   const file = join(bin, "arguments");
   rmSync(file, { force: true });
-  execFileSync("bash", ["-e", "-c", buildScript(name)], {
-    env: {
-      PATH: `${bin}:${process.env.PATH}`,
-      ARGUMENTS_FILE: file,
-      SCRIPTS: fileURLToPath(new URL(".", import.meta.url)),
-      APP_FLAVOR: "dev",
-      APP_ENV: "dev",
-      BUILD_MODE: "debug",
-      RELEASE_LABEL: "",
-      DART_DEFINES: "",
-      SUPABASE_URL: "https://example.invalid",
-      SUPABASE_ANON_KEY: "anonymous",
-      POSTHOG_API_KEY: "",
-      SENTRY_DSN: "",
-      ...env,
-    },
-    stdio: "pipe",
+  const result = runStep(name, /^ +flutter build /m, {
+    ARGUMENTS_FILE: file,
+    APP_FLAVOR: "dev",
+    APP_ENV: "dev",
+    BUILD_MODE: "debug",
+    RELEASE_LABEL: "",
+    DART_DEFINES: "",
+    SUPABASE_URL: "https://example.invalid",
+    SUPABASE_ANON_KEY: "anonymous",
+    POSTHOG_API_KEY: "",
+    SENTRY_DSN: "",
+    ...env,
   });
+  assert.equal(result.status, 0, result.stderr);
   return readFileSync(file, "utf8").split("\n").slice(0, -1);
 }
 
@@ -84,4 +87,63 @@ test("a release label gives the debug APK its X.Y.Z and the full label", () => {
     ...DEFINES,
   ];
   assert.deepEqual(flutterArguments("build-android.yml", { RELEASE_LABEL: "1.2.0-dev.4" }), expected);
+});
+
+test("a release APK is obfuscated, keeps its symbols and has the version and defines of a debug one", () => {
+  const release = ["--release", "--obfuscate", "--split-debug-info=build/debug-info"];
+  const expected = [...ANDROID_DEBUG.slice(0, 3), ...release, ...ANDROID_DEBUG.slice(4)];
+  assert.deepEqual(flutterArguments("build-android.yml", { BUILD_MODE: "release" }), expected);
+});
+
+const RELEASE_SECRETS = [
+  ...["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"],
+];
+
+test("each build mode asks for its own signing secrets", () => {
+  const base = { SUPABASE_URL: "u", SUPABASE_ANON_KEY: "k", GOOGLE_SERVICES_JSON: "{}" };
+  const debug = { ...base, BUILD_MODE: "debug", ANDROID_DEBUG_KEYSTORE_BASE64: "d" };
+  const release = { ...base, BUILD_MODE: "release", ...Object.fromEntries(RELEASE_SECRETS.map((name) => [name, "x"])) };
+  const check = (env) => runStep("build-android.yml", /^name: Check the secrets$/m, env);
+  for (const env of [debug, release]) assert.equal(check(env).status, 0, check(env).stdout);
+  for (const name of RELEASE_SECRETS) {
+    const result = check({ ...release, [name]: "" });
+    assert.equal(result.status, 1, name);
+    assert.equal(result.stdout, `::error::set the secret ${name}\n`);
+  }
+  assert.equal(check({ ...debug, ANDROID_DEBUG_KEYSTORE_BASE64: "" }).status, 1);
+});
+
+/** Runs "Name the APK" on the files a build of `mode` leaves, and gives the outputs and the artifact. */
+function nameFiles(mode) {
+  const app = mkdtempSync(join(bin, "app-"));
+  writeFileSync(join(app, "pubspec.yaml"), "version: 1.2.3+4\n");
+  mkdirSync(join(app, "build/app/outputs/flutter-apk"), { recursive: true });
+  writeFileSync(join(app, `build/app/outputs/flutter-apk/app-dev-${mode}.apk`), mode);
+  if (mode === "release") {
+    mkdirSync(join(app, "build/debug-info"));
+    writeFileSync(join(app, "build/debug-info/app.android-arm64.symbols"), "symbols");
+  }
+  const env = { APP_FLAVOR: "dev", BUILD_MODE: mode, FILE_PREFIX: "example", RELEASE_LABEL: "" };
+  const files = { GITHUB_OUTPUT: join(app, "outputs"), GITHUB_WORKSPACE: app };
+  const result = runStep("build-android.yml", /^name: Name the APK$/m, { ...env, ...files }, app);
+  assert.equal(result.status, 0, result.stderr);
+  const outputs = Object.fromEntries(readFileSync(files.GITHUB_OUTPUT, "utf8").trim().split("\n").map((l) => l.split("=")));
+  return { outputs, artifact: readdirSync(join(app, "build/archive-files")).sort(), app };
+}
+
+test("the artifact of a debug build holds the APK alone", () => {
+  const { outputs, artifact } = nameFiles("debug");
+  assert.deepEqual(artifact, ["example-1.2.3-b57-abc1234.apk"]);
+  assert.equal(outputs["file-name"], artifact[0]);
+  assert.equal(outputs["symbols-file-name"], "");
+  assert.equal(outputs["artifact-name"], "example-android");
+});
+
+test("the artifact of a release build also holds the zipped debug symbols", () => {
+  const { outputs, artifact, app } = nameFiles("release");
+  assert.deepEqual(artifact, ["example-1.2.3-b57-abc1234-symbols.zip", "example-1.2.3-b57-abc1234.apk"]);
+  assert.equal(outputs["symbols-file-name"], artifact[0]);
+  assert.equal(outputs["file-name"], artifact[1]);
+  const zipped = spawnSync("unzip", ["-Z1", join(app, "build/archive-files", artifact[0])], { encoding: "utf8" });
+  assert.equal(zipped.stdout, "app.android-arm64.symbols\n");
 });
